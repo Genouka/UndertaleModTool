@@ -935,10 +935,16 @@ namespace UndertaleModLib
         public IDecompileSettings DecompilerSettings = new DecompileSettings();
 
         /// <summary>
-        /// Function that returns the prefix to be used when 
+        /// Function that returns the prefix to be used when
         /// resolving instance ID references in the compiler and decompiler.
         /// </summary>
         public Func<string> InstanceIdPrefix = () => "inst_";
+
+        /// <summary>
+        /// QMD sidecar state (cached decompiled text, comments, literal overrides, qm metadata)
+        /// for this data file.
+        /// </summary>
+        public UndertaleModLib.Qmd.QmdContext Qmd { get; set; } = new();
     }
 
     public static class ListExtensions

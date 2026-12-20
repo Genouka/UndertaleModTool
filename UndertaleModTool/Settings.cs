@@ -155,6 +155,12 @@ namespace UndertaleModTool
         public bool CodeEditorCheckArgumentCount { get; set; } = true;
 
         /// <summary>
+        /// Enables dedicated qmdata/qmlua syntax sugar (@.path literals, qm./ql. calls) in the GML
+        /// editor/compiler. Disable to treat all source as ordinary GML.
+        /// </summary>
+        public bool EnableQmSugar { get; set; } = true;
+
+        /// <summary>
         /// User-defined GML code snippets available in the code editor's context menu.
         /// </summary>
         public List<CodeSnippet> CodeSnippets { get; set; } = new();

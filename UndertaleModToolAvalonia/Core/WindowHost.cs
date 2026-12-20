@@ -45,6 +45,13 @@ public static class WindowHost
     public static Action<MainViewModel>? InitializeAppHook;
 
     /// <summary>
+    /// Replaced by single-window platforms. Simulated windows are never shown natively, so their
+    /// platform implementation exposes no clipboard and <see cref="TopLevel.Clipboard"/> on them is
+    /// null; this provider returns the clipboard of the real top level hosting the simulated ones.
+    /// </summary>
+    public static Func<IClipboard?>? ClipboardProvider;
+
+    /// <summary>
     /// Resolves the <see cref="Window"/> a control is or belongs to, if any.
     /// Single-window platforms have no real window in the tree, so this can return null.
     /// </summary>
@@ -72,21 +79,33 @@ public static class WindowHost
     }
 
     /// <summary>
+    /// Resolves a clipboard <paramref name="view"/> can write to. A simulated window's own top level
+    /// has none, so the platform provider (the real top level) is tried next.
+    /// </summary>
+    static IClipboard? TryGetClipboard(Control view)
+        => TopLevel.GetTopLevel(view)?.Clipboard
+            ?? TryGetTopLevel(view)?.Clipboard
+            ?? ClipboardProvider?.Invoke();
+
+    /// <summary>
     /// Copies <paramref name="text"/> to the platform clipboard, if one is available.
     /// Clipboard access is optional on single-window/headless hosts and can be denied at runtime.
     /// </summary>
-    public static async Task CopyToClipboard(Control view, string? text)
+    /// <returns><see langword="true"/> when the text was written to a clipboard.</returns>
+    public static async Task<bool> CopyToClipboard(Control view, string? text)
     {
-        if (string.IsNullOrEmpty(text) || TryGetTopLevel(view)?.Clipboard is not { } clipboard)
-            return;
+        if (string.IsNullOrEmpty(text) || TryGetClipboard(view) is not { } clipboard)
+            return false;
 
         try
         {
             await clipboard.SetTextAsync(text);
+            return true;
         }
         catch (Exception)
         {
             // Copy is best-effort: a failed clipboard write must not fault the UI thread.
+            return false;
         }
     }
 

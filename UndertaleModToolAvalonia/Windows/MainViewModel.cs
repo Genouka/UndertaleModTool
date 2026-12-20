@@ -255,9 +255,10 @@ public partial class MainViewModel : ObservableObject
                     try
                     {
                         using FileStream stream = File.OpenRead(desktop.Args[0]);
-                        if (await LoadData(stream))
+                        string dataPath = stream.Name;
+                        if (await LoadData(stream, dataPath))
                         {
-                            DataPath = stream.Name;
+                            DataPath = dataPath;
                         }
                     }
                     catch (SystemException e)
@@ -305,7 +306,7 @@ public partial class MainViewModel : ObservableObject
             CloseData();
 
             using FileStream stream = File.OpenRead(path);
-            if (await LoadData(stream))
+            if (await LoadData(stream, path))
                 DataPath = path;
         }
         catch (Exception e)
@@ -396,9 +397,10 @@ public partial class MainViewModel : ObservableObject
 
         using Stream stream = await file.OpenReadAsync();
 
-        if (await LoadData(stream))
+        string? droppedPath = file.TryGetLocalPath();
+        if (await LoadData(stream, droppedPath))
         {
-            DataPath = file.TryGetLocalPath();
+            DataPath = droppedPath;
             lastDataLocation = await file.GetParentAsync();
         }
     }
@@ -488,7 +490,7 @@ public partial class MainViewModel : ObservableObject
         DataPath = null;
     }
 
-    public async Task<bool> LoadData(Stream stream)
+    public async Task<bool> LoadData(Stream stream, string? dataPath = null)
     {
         IsEnabled = false;
 
@@ -525,7 +527,17 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
 
             // TODO: Add other checks for possible stuff.
 
+            string? qmdError = null;
+            if (!string.IsNullOrWhiteSpace(dataPath))
+                UndertaleModLib.Qmd.QmdSidecar.TryLoad(data, dataPath, out qmdError);
+
             Data = data;
+
+            if (qmdError is not null)
+            {
+                w.EnsureShown();
+                await View!.MessageDialog("Failed to load QMD sidecar.\n\n" + qmdError);
+            }
 
             return true;
         }
@@ -623,7 +635,7 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
             {
                 try
                 {
-                    await Task.Run(() => Project.RecompileAllCodeSources());
+                    await Task.Run(() => Project.RecompileAllCodeSources(Settings.EnableQmSugar));
                 }
                 catch (ProjectException e)
                 {
@@ -742,9 +754,10 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
 
         using Stream stream = await files[0].OpenReadAsync();
 
-        if (await LoadData(stream))
+        string? openPath = files[0].TryGetLocalPath();
+        if (await LoadData(stream, openPath))
         {
-            DataPath = files[0].TryGetLocalPath();
+            DataPath = openPath;
             lastDataLocation = await files[0].GetParentAsync();
         }
     }
@@ -890,6 +903,16 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
             }
             await View!.MessageDialog(LocalizationSource.GetString("Msg_ErrorSavingDataFile") + "\n" + ex.Message);
             return false;
+        }
+
+        try
+        {
+            if (Data is not null)
+                UndertaleModLib.Qmd.QmdSidecar.Save(Data, filePath, Settings?.EnableQmSugar);
+        }
+        catch (Exception ex)
+        {
+            await View!.MessageDialog("Failed to save QMD sidecar.\n\n" + ex.Message);
         }
 
         return true;
@@ -1263,6 +1286,56 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
 
         if (View is MainView mainView)
             mainView.OpenDataFileCompare(ServiceProvider, files[0]);
+    }
+
+    public async void ToolsInstallQmSupport()
+    {
+        if (Data is null)
+        {
+            await View!.MessageDialog(LocalizationSource.GetString("Msg_QmInstallNoData"));
+            return;
+        }
+
+        int wrapperCount = UndertaleModLib.QmSupport.QmSupportInstaller.GetGmlResources().Count;
+        string confirm = string.Format(LocalizationSource.GetString("Msg_QmInstallConfirm"), wrapperCount);
+        if (await View!.MessageDialog(confirm,
+                title: LocalizationSource.GetString("Menu_Tools_InstallQmSupport"),
+                buttons: MessageWindow.Buttons.YesNo) != MessageWindow.Result.Yes)
+            return;
+
+        try
+        {
+            string? targetDirectory = string.IsNullOrEmpty(DataPath) ? null : Path.GetDirectoryName(DataPath);
+            bool is64Bit = UndertaleModLib.QmSupport.QmSupportInstaller.DetectExecutableIs64Bit(
+                targetDirectory, Data.GeneralInfo?.FileName?.Content) ?? true;
+            UndertaleModLib.QmSupport.QmInstallOptions options = new()
+            {
+                IncludeQmData = true,
+                IncludeQmLua = true,
+                DeployWindowsDlls = !string.IsNullOrWhiteSpace(targetDirectory),
+                TargetDirectory = targetDirectory,
+                Is64Bit = is64Bit,
+            };
+
+            UndertaleModLib.QmSupport.QmInstallResult result = await Task.Run(() =>
+                UndertaleModLib.QmSupport.QmSupportInstaller.Install(
+                    Data, options, action => Dispatcher.UIThread.Invoke(action)));
+
+            Data.ToolInfo.Qmd.RefreshQmInfo(Data, Settings?.EnableQmSugar);
+            DataExplorer.UpdateFromData();
+            string details = result.Summary;
+            if (result.Messages.Count > 0)
+                details += "\n" + string.Join("\n", result.Messages);
+            await View!.MessageDialog(
+                string.Format(LocalizationSource.GetString("Msg_QmInstallDone"), details),
+                title: LocalizationSource.GetString("Menu_Tools_InstallQmSupport"));
+        }
+        catch (Exception ex)
+        {
+            await View!.MessageDialog(
+                string.Format(LocalizationSource.GetString("Msg_QmInstallFailed"), ex.Message),
+                title: LocalizationSource.GetString("Common_Error"));
+        }
     }
 
     public async void ToolsApplyDataFilePatch()
@@ -1752,12 +1825,13 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
             }
 
             using Stream stream = await sourceFiles[0].OpenReadAsync();
-            if (!await LoadData(stream))
+            string? sourcePath = sourceFiles[0].TryGetLocalPath();
+            if (!await LoadData(stream, sourcePath))
             {
                 CommandTextBoxText = LocalizationSource.GetString("Msg_CancelledNewProject");
                 return;
             }
-            DataPath = sourceFiles[0].TryGetLocalPath();
+            DataPath = sourcePath;
             lastDataLocation = await sourceFiles[0].GetParentAsync();
 
             // Upon load failure, exit
@@ -1914,9 +1988,10 @@ await View!.MessageDialog(LocalizationSource.GetString("Msg_WarningsOccurred") +
         if (sourceDataFile is not null)
         {
             using Stream stream = await sourceDataFile.OpenReadAsync();
-            if (!await LoadData(stream))
+            string? sourceDataPath = sourceDataFile.TryGetLocalPath();
+            if (!await LoadData(stream, sourceDataPath))
                 return;
-            DataPath = sourceDataFile.TryGetLocalPath();
+            DataPath = sourceDataPath;
             lastDataLocation = await sourceDataFile.GetParentAsync();
 
             // Upon load failure, exit

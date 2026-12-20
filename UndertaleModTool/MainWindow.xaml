@@ -46,6 +46,7 @@
         <CommandBinding Command="{x:Static local:MainWindow.RunButterscotchCommand}" Executed="Command_RunButterscotch" />
         <CommandBinding Command="{x:Static local:MainWindow.CompareDataFilesCommand}" Executed="Command_CompareDataFiles" />
         <CommandBinding Command="{x:Static local:MainWindow.ApplyDataFilePatchCommand}" Executed="Command_ApplyDataFilePatch" />
+        <CommandBinding Command="{x:Static local:MainWindow.InstallQmSupportCommand}" Executed="Command_InstallQmSupport" />
         <CommandBinding Command="{x:Static local:MainWindow.DebugButterscotchCommand}" Executed="Command_DebugButterscotch" />
         <CommandBinding Command="Properties" Executed="Command_Settings" />
         <CommandBinding Command="{x:Static local:UndertaleCodeEditor.GoToDefinition}" Executed="Command_GoToDefinition" CanExecute="Command_CodeEditorNavigation_CanExecute" />
@@ -224,6 +225,7 @@
                         </MenuItem.Style>
                     </MenuItem>
                     <MenuItem Header="{loc:Loc Menu_Tools_ApplyDataFilePatch}" Command="{x:Static local:MainWindow.ApplyDataFilePatchCommand}"/>
+                    <MenuItem Header="{loc:Loc Menu_Tools_InstallQmSupport}" Command="{x:Static local:MainWindow.InstallQmSupportCommand}" ToolTip="{loc:Loc Menu_Tools_InstallQmSupport_ToolTip}"/>
                 </local:MenuItemDark>
                 <local:MenuItemDark Header="{loc:Loc Menu_Project}">
                     <MenuItem Header="{loc:Loc Menu_Project_New}" Command="{x:Static local:MainWindow.NewProjectCommand}"></MenuItem>

@@ -36,6 +36,9 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
+                <CheckBox Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Margin="3" Content="{loc:Loc Settings_EnableQmSugar}" ToolTip="{loc:Loc Settings_EnableQmSugar_ToolTip}"
+                    IsChecked="{Binding EnableQmSugar}"/>
+
                 <CheckBox Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="3" Content="{loc:Loc GML_UseCSSHexColors}" ToolTip="{loc:Loc GML_UseCSSHexColors_Tooltip}"
                     IsChecked="{Binding DecompilerSettings.UseCSSColors}"/>
 

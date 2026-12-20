@@ -45,6 +45,10 @@ public static class AndroidWindowHost
         WindowHost.ShowHandler = (owner, window) => host.Show(owner, window);
         WindowHost.FocusHandler = host.Focus;
 
+        // Dialogs are simulated windows and expose no clipboard; the host is hosted by the activity's
+        // real top level, which does (resolved lazily: it is only attached after this runs).
+        WindowHost.ClipboardProvider = () => TopLevel.GetTopLevel(host)?.Clipboard;
+
         if (Application.Current?.ApplicationLifetime is ISingleViewApplicationLifetime singleView)
         {
             singleView.MainView = host;

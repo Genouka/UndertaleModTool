@@ -809,7 +809,7 @@ public partial class ProjectContext
     /// Recompiles all code entries in the project's data file for which the plaintext source code is known.
     /// </summary>
     /// <exception cref="ProjectException">Thrown upon compilation failure.</exception>
-    public void RecompileAllCodeSources()
+    public void RecompileAllCodeSources(bool enableQmSugar = false)
     {
         // Import code
         CodeImportGroup importGroup = new(Data)
@@ -824,7 +824,10 @@ public partial class ProjectContext
             try
             {
                 // Queue for code replacement
-                importGroup.QueueReplace(code, source);
+                string sourceToCompile = enableQmSugar
+                    ? QmSupport.QmSugarProcessor.Transform(source).Text
+                    : source;
+                importGroup.QueueReplace(code, sourceToCompile);
             }
             catch (Exception e)
             {
@@ -838,6 +841,15 @@ public partial class ProjectContext
         catch (Exception e)
         {
             throw new ProjectException(e.Message, e);
+        }
+
+        foreach ((UndertaleCode code, string source) in codeSourcePairs)
+        {
+            string codeName = code.Name?.Content;
+            if (string.IsNullOrEmpty(codeName))
+                continue;
+            string hash = Qmd.QmdBytecodeFingerprint.Compute(Data, code);
+            Data.ToolInfo.Qmd.RecordCompiledSource(codeName, hash, source);
         }
     }
 }

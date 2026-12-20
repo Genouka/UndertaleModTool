@@ -93,6 +93,12 @@
     <ProjectReference Include="..\QiuForms\QiuForms.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- qmdata/qmlua GML wrappers and matching Windows DLLs bundled for the one-click
+         installer and editor metadata. Keep this folder in sync with the upstream qmdata/qmlua
+         repositories when updating those libraries. -->
+    <EmbeddedResource Include="QmSupport\Resources\**\*" />
+  </ItemGroup>
+  <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
        <_Parameter1>UndertaleModLibTests</_Parameter1>
     </AssemblyAttribute>

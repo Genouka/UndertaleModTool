@@ -35,6 +35,8 @@
                       IsCheckedChanged="ShowHoverInfoCheck_Changed"/>
             <CheckBox x:Name="AutoDiagnosticsCheck" Content="{l:Loc Editor_ShowAutoDiagnostics}" IsChecked="True"
                       IsCheckedChanged="AutoDiagnosticsCheck_Changed"/>
+            <Button x:Name="QmSnippetButton" Content="{l:Loc Editor_QmSnippets}" Click="QmSnippetButton_Click"
+                    ToolTip.Tip="{l:Loc Editor_QmSnippets_ToolTip}" />
         </StackPanel>
 
         <Grid Grid.Row="2">

@@ -7,6 +7,7 @@
     <Color name="AltIdentifier" foreground="#FFF899" />
 	<Color name="Function" foreground="#B2B1FF" />
 	<Color name="InternalFunction" foreground="#B2B1FF" />
+    <Color name="QmFunction" foreground="#4EC9B0" />
     <Color name="Number" foreground="#FF6464" />
 
     <!-- This is the main ruleset. -->
@@ -109,6 +110,12 @@
             \bargument[0-9]\b |
             \bargument1[0-5]\b
         </Rule>
+
+		<!-- qmdata/qmlua dedicated API calls -->
+		<Rule color="QmFunction">
+			\b(?:qm_|ql_)[A-Za-z_][A-Za-z0-9_]*(?=\() |
+			\b(?:qm|ql)\.[A-Za-z_][A-Za-z0-9_]*(?=\()
+		</Rule>
 
 		<!-- Function calls -->
 		<Rule color="Function">
