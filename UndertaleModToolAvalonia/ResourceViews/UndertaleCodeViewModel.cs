@@ -378,15 +378,26 @@ public partial class UndertaleCodeViewModel : ObservableObject, IUndertaleResour
 
         loaderWindow?.SetText(LocalizationSource.GetString("Msg_DecompilingGML"));
 
+        UndertaleData data = MainVM.Data!;
+        string codeName = Code.Name?.Content ?? "";
+        string bytecodeHash = UndertaleModLib.Qmd.QmdBytecodeFingerprint.Compute(data, Code);
         string text;
 
-        if (MainVM.Project is null || !MainVM.Project.TryGetCodeSource(Code, out text))
+        if (MainVM.Project is not null && MainVM.Project.TryGetCodeSource(Code, out text))
         {
-            GlobalDecompileContext context = new(MainVM.Data);
+            text = data.ToolInfo.Qmd.MergeDecompiled(codeName, bytecodeHash, text ?? "");
+        }
+        else if (data.ToolInfo.Qmd.TryGetExactText(codeName, bytecodeHash, out string cachedText))
+        {
+            text = cachedText;
+        }
+        else
+        {
+            GlobalDecompileContext context = new(data);
 
             try
             {
-                text = await Task.Run(() => new Underanalyzer.Decompiler.DecompileContext(context, Code, MainVM.Data!.ToolInfo.DecompilerSettings).DecompileToString());
+                text = await Task.Run(() => new Underanalyzer.Decompiler.DecompileContext(context, Code, data.ToolInfo.DecompilerSettings).DecompileToString());
             }
             catch (Underanalyzer.Decompiler.DecompilerException e)
             {
@@ -401,6 +412,8 @@ public partial class UndertaleCodeViewModel : ObservableObject, IUndertaleResour
                     title: string.Format(LocalizationSource.GetString("Msg_GMLDecompilationError"), App.VersionString));
                 return false;
             }
+
+            text = data.ToolInfo.Qmd.MergeDecompiled(codeName, bytecodeHash, text);
         }
 
         if (MainVM.Settings.EnableLocalizationStringPreview)
@@ -414,6 +427,27 @@ public partial class UndertaleCodeViewModel : ObservableObject, IUndertaleResour
         return true;
     }
 
+    /// <summary>
+    /// Records a literal context-menu adjustment made in the GML editor so it survives compile
+    /// and decompile cycles through the QMD sidecar.
+    /// </summary>
+    public void RecordLiteralAdjustment(int offset, string oldText, string newText, string originalText)
+    {
+        UndertaleData? data = MainVM.Data;
+        TextDocument? document = GMLTextDocument;
+        if (data is null || document is null || Code.ParentEntry is not null)
+            return;
+        if (offset < 0 || offset > document.TextLength)
+            return;
+
+        int lineNumber = document.GetLineByOffset(offset).LineNumber;
+        DocumentLine line = document.GetLineByNumber(lineNumber);
+        string lineText = document.GetText(line.Offset, line.Length);
+        int column = offset - line.Offset;
+        data.ToolInfo.Qmd.RecordLiteralAdjustment(Code.Name?.Content ?? "", lineNumber, column,
+            lineText, oldText, originalText, newText);
+    }
+
     async Task<bool> CompileFromGML()
     {
         Debug.WriteLine("CompileFromGML");
@@ -423,9 +457,14 @@ public partial class UndertaleCodeViewModel : ObservableObject, IUndertaleResour
 
         loaderWindow?.SetText(LocalizationSource.GetString("Msg_CompilingGML"));
 
+        string source = GMLTextDocument!.Text;
+        string originalSource = source;
+        if (MainVM.Settings?.EnableQmSugar ?? true)
+            source = UndertaleModLib.QmSupport.QmSugarProcessor.Transform(source).Text;
+
         CompileGroup group = new(MainVM.Data);
         group.MainThreadAction = Dispatcher.UIThread.Invoke;
-        group.QueueCodeReplace(Code, GMLTextDocument!.Text);
+        group.QueueCodeReplace(Code, source);
         CompileResult result = await Task.Run(() => group.Compile());
 
         if (!result.Successful)
@@ -444,8 +483,12 @@ public partial class UndertaleCodeViewModel : ObservableObject, IUndertaleResour
 
         if (MainVM.Project is not null)
         {
-            MainVM.Project.UpdateCodeSource(Code, GMLTextDocument!.Text);
+            MainVM.Project.UpdateCodeSource(Code, originalSource);
         }
+
+        string codeName = Code.Name?.Content ?? "";
+        string bytecodeHash = UndertaleModLib.Qmd.QmdBytecodeFingerprint.Compute(MainVM.Data!, Code);
+        MainVM.Data!.ToolInfo.Qmd.RecordCompiledSource(codeName, bytecodeHash, originalSource);
 
         GMLTabState = TabState.NeedsDecompile; // TODO: Maybe not?
         ASMTabState = TabState.NeedsDecompile;

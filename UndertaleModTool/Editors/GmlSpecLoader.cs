@@ -68,6 +68,7 @@ namespace UndertaleModTool
                 {
                     LoadSpecFromResource("UndertaleModTool.Resources.GmlSpecEnglish", _functionsEn, _variablesEn, _constantsEn);
                     LoadSpecFromResource("UndertaleModTool.Resources.GmlSpecChinese", _functionsZh, _variablesZh, _constantsZh);
+                    LoadQmSupportFunctions();
 
                     if (_functionsEn.Count == 0)
                     {
@@ -84,6 +85,37 @@ namespace UndertaleModTool
                 {
                     _loadFailed = true;
                 }
+            }
+        }
+
+        private static void LoadQmSupportFunctions()
+        {
+            foreach (UndertaleModLib.QmSupport.QmFunctionInfo info in UndertaleModLib.QmSupport.QmSupportCatalog.All)
+            {
+                GmlSpecFunction Create(bool chinese)
+                {
+                    GmlSpecFunction func = new()
+                    {
+                        Name = info.Name,
+                        ReturnType = info.ReturnType,
+                        Deprecated = false,
+                        Description = chinese ? info.DescriptionZh : info.Description,
+                    };
+                    foreach (UndertaleModLib.QmSupport.QmParameterInfo p in info.Parameters)
+                    {
+                        func.Parameters.Add(new GmlSpecParameter
+                        {
+                            Name = p.Name,
+                            Type = p.Type,
+                            Optional = p.Optional,
+                            Description = chinese ? p.DescriptionZh : p.Description,
+                        });
+                    }
+                    return func;
+                }
+
+                _functionsEn[info.Name] = Create(false);
+                _functionsZh[info.Name] = Create(true);
             }
         }
 

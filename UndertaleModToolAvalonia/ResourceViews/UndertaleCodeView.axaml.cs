@@ -1265,6 +1265,35 @@ public partial class UndertaleCodeView : UserControl
 
     #endregion
 
+    void QmSnippetButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ContextMenu menu = new();
+        foreach (UndertaleModLib.QmSupport.QmSnippetInfo snippet in UndertaleModLib.QmSupport.QmSupportCatalog.Snippets)
+        {
+            UndertaleModLib.QmSupport.QmSnippetInfo captured = snippet;
+            MenuItem item = new()
+            {
+                Header = captured.Name.Replace("_", "__"),
+            };
+            ToolTip.SetTip(item, captured.Kind);
+            item.Click += (_, _) => InsertQmSnippet(captured.Body);
+            menu.Items.Add(item);
+        }
+        menu.Open(QmSnippetButton);
+    }
+
+    void InsertQmSnippet(string body)
+    {
+        if (string.IsNullOrEmpty(body) || GMLTextEditor.Document is not { } document)
+            return;
+
+        int offset = Math.Clamp(GMLTextEditor.CaretOffset, 0, document.TextLength);
+        string text = body.Replace("\r\n", "\n");
+        document.Insert(offset, text);
+        GMLTextEditor.CaretOffset = offset + text.Length;
+        GMLTextEditor.Focus();
+    }
+
     void OpenCodeEditorTouchMenu(TextEditor editor, Point positionInEditor)
     {
         // PlacementMode.Pointer tracks the last pointer position, which for a long-press is the
@@ -1643,7 +1672,8 @@ public partial class UndertaleCodeView : UserControl
         IReadOnlyList<GmlDiagnostic> result;
         try
         {
-            result = await Task.Run(() => GmlLanguageService.ParseDiagnostics(data, docText, codeName ?? ""), cts.Token);
+            bool enableQmSugar = vm.MainVM.Settings?.EnableQmSugar ?? true;
+            result = await Task.Run(() => GmlLanguageService.ParseDiagnostics(data, docText, codeName ?? "", enableQmSugar), cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -1787,7 +1817,7 @@ public partial class UndertaleCodeView : UserControl
         List<GmlCompletionItem> items;
         try
         {
-            items = GmlLanguageService.GetCompletionItems(data, code, caret, codeLocalsCache).ToList();
+            items = GmlLanguageService.GetCompletionItems(data, code, caret, codeLocalsCache, vm.MainVM.Settings?.EnableQmSugar ?? true).ToList();
         }
         catch
         {
@@ -2072,11 +2102,20 @@ public partial class UndertaleCodeView : UserControl
                 return AppendInferredArgumentHover(BuildNumberHoverContent(sectionText, data), sectionText, lineText, offset - lineStartOffset, data);
             }
 
-            if (section.Color.Name == "Identifier" || section.Color.Name == "Function")
+            if (section.Color.Name == "Identifier" || section.Color.Name == "Function" || section.Color.Name == "QmFunction")
             {
                 sectionStart = section.Offset;
                 sectionLength = section.Length;
-                return AppendInferredFunctionTypesHover(BuildNameHoverContent(sectionText, data, section.Color.Name == "Function"), sectionText, data);
+                bool isFunction = section.Color.Name != "Identifier";
+                string hoverName = sectionText;
+                if (section.Color.Name == "QmFunction")
+                {
+                    if (sectionText.StartsWith("qm.", StringComparison.Ordinal))
+                        hoverName = "qm_" + sectionText.Substring(3);
+                    else if (sectionText.StartsWith("ql.", StringComparison.Ordinal))
+                        hoverName = "ql_" + sectionText.Substring(3);
+                }
+                return AppendInferredFunctionTypesHover(BuildNameHoverContent(hoverName, data, isFunction), sectionText, data);
             }
         }
 
@@ -3220,6 +3259,7 @@ public partial class UndertaleCodeView : UserControl
                     item.Header = obj.ToString()?.Replace("_", "__");
                     item.Click += (_, _) =>
                     {
+                        codeViewModel.RecordLiteralAdjustment(documentOffset, text, obj.Name.Content, text);
                         document.Replace(documentOffset, text.Length, obj.Name.Content, null);
                     };
                     contextMenu.Items.Add(item);
@@ -3233,6 +3273,7 @@ public partial class UndertaleCodeView : UserControl
                     item.Header = color + " " + LocalizationSource.GetString("Editor_ColorSuffix");
                     item.Click += (_, _) =>
                     {
+                        codeViewModel.RecordLiteralAdjustment(documentOffset, text, color, text);
                         document.Replace(documentOffset, text.Length, color, null);
                     };
                     contextMenu.Items.Add(item);
@@ -3251,6 +3292,7 @@ public partial class UndertaleCodeView : UserControl
                         item.Header = constantName.Replace("_", "__");
                         item.Click += (_, _) =>
                         {
+                            codeViewModel.RecordLiteralAdjustment(documentOffset, text, constantName, text);
                             document.Replace(documentOffset, text.Length, constantName, null);
                         };
                         constantsMenuItem.Items.Add(item);
@@ -3553,6 +3595,7 @@ public partial class UndertaleCodeView : UserControl
                             numberItem.Header = id + " " + LocalizationSource.GetString("Editor_NumberSuffix");
                             numberItem.Click += (_, _) =>
                             {
+                                codeViewModel.RecordLiteralAdjustment(documentOffset, text, id.ToString(), id.ToString());
                                 document.Replace(documentOffset, text.Length, id.ToString(), null);
                             };
                             contextMenu.Items.Add(numberItem);
@@ -3567,6 +3610,7 @@ public partial class UndertaleCodeView : UserControl
                                 string objName = obj.Name.Content;
                                 item.Click += (_, _) =>
                                 {
+                                    codeViewModel.RecordLiteralAdjustment(documentOffset, text, objName, id.ToString());
                                     document.Replace(documentOffset, text.Length, objName, null);
                                 };
                                 contextMenu.Items.Add(item);

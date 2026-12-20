@@ -3,7 +3,6 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 
@@ -61,15 +60,7 @@ public partial class DebugOutputWindow : Window
             builder.Append(lines[i]);
         }
 
-        try
-        {
-            IClipboard? clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-            if (clipboard is not null)
-                await clipboard.SetTextAsync(builder.ToString());
-        }
-        catch (Exception ex)
-        {
-            ButterscotchDebugService.Instance.Log("Could not copy output: " + ex.Message);
-        }
+        if (!await WindowHost.CopyToClipboard(this, builder.ToString()))
+            ButterscotchDebugService.Instance.Log("Could not copy output to the clipboard.");
     }
 }

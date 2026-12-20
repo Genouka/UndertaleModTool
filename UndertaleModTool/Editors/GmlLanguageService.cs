@@ -7,6 +7,7 @@ using UndertaleModLib;
 using UndertaleModLib.Compiler;
 using UndertaleModLib.Decompiler;
 using UndertaleModLib.Models;
+using UndertaleModLib.QmSupport;
 using UndertaleModTool;
 using UndertaleModTool.Localization;
 using Underanalyzer;
@@ -224,10 +225,16 @@ namespace UndertaleModTool.Editors
         /// are mapped back into <see cref="GmlDiagnostic"/> entries. Runs synchronously; call from a
         /// background thread to avoid blocking the UI.
         /// </remarks>
-        public static IReadOnlyList<GmlDiagnostic> ParseDiagnostics(UndertaleData data, string code, string codeName)
+        public static IReadOnlyList<GmlDiagnostic> ParseDiagnostics(UndertaleData data, string code, string codeName, bool enableQmSugar = false)
         {
             if (data is null || code is null)
                 return Array.Empty<GmlDiagnostic>();
+
+            string originalCode = code;
+            QmSugarTransformResult sugar = enableQmSugar
+                ? QmSugarProcessor.Transform(code)
+                : new QmSugarTransformResult(code, code, Array.Empty<QmSourceEdit>());
+            string sourceCode = sugar.Text;
 
             GlobalDecompileContext context;
             try
@@ -244,7 +251,7 @@ namespace UndertaleModTool.Editors
             List<GmlDiagnostic> diagnostics = null;
             try
             {
-                CompileContext compileContext = new(code, scriptKind, null, context);
+                CompileContext compileContext = new(sourceCode, scriptKind, null, context);
                 compileContext.Parse();
 
                 if (compileContext.HasErrors)
@@ -260,20 +267,20 @@ namespace UndertaleModTool.Editors
                             textPos = positioned.TextPosition ?? -1;
                         }
 
-                        // Clamp text position into the document
+                        // Clamp text position into the generated document
                         int length = 1;
-                        if (textPos < 0 || textPos >= code.Length)
+                        if (textPos < 0 || textPos >= sourceCode.Length)
                         {
-                            textPos = Math.Min(Math.Max(textPos, 0), code.Length);
+                            textPos = Math.Min(Math.Max(textPos, 0), sourceCode.Length);
                         }
 
                         // Expand the span to the full word (or to end of line) for a nicer squiggle
-                        if (textPos < code.Length)
+                        if (textPos < sourceCode.Length)
                         {
                             int start = textPos;
                             int end = textPos;
-                            while (start > 0 && IsWordChar(code[start - 1])) start--;
-                            while (end < code.Length && IsWordChar(code[end])) end++;
+                            while (start > 0 && IsWordChar(sourceCode[start - 1])) start--;
+                            while (end < sourceCode.Length && IsWordChar(sourceCode[end])) end++;
                             if (end - start > 1)
                             {
                                 textPos = start;
@@ -299,6 +306,13 @@ namespace UndertaleModTool.Editors
                             message = error.BaseMessage ?? "Compilation error";
                         }
 
+                        int generatedPos = textPos;
+                        int generatedLength = length;
+                        textPos = sugar.MapOffset(generatedPos);
+                        length = sugar.MapLength(generatedPos, generatedLength);
+                        if (sugar.Changed)
+                            (line, column) = GetLineColumn(originalCode, textPos);
+
                         diagnostics.Add(new GmlDiagnostic(line, column, textPos, length, message, true));
                     }
                 }
@@ -310,7 +324,38 @@ namespace UndertaleModTool.Editors
                 diagnostics.Add(new GmlDiagnostic(1, 1, 0, 1, "Analysis error: " + ex.Message, true));
             }
 
+            // qmdata/qmlua high-performance object optimization hints.
+            IReadOnlyList<QmCodeIssue> issues = QmCodeAnalyzer.Analyze(originalCode, codeName);
+            if (issues.Count > 0)
+            {
+                diagnostics ??= new List<GmlDiagnostic>(issues.Count);
+                bool chinese = LocalizationSource.Instance.CurrentCulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                foreach (QmCodeIssue issue in issues)
+                {
+                    (int issueLine, int issueColumn) = GetLineColumn(originalCode, issue.Offset);
+                    diagnostics.Add(new GmlDiagnostic(issueLine, issueColumn, issue.Offset,
+                        Math.Min(issue.Length, Math.Max(1, originalCode.Length - issue.Offset)),
+                        chinese ? issue.MessageZh : issue.Message, false));
+                }
+            }
+
             return diagnostics ?? (IReadOnlyList<GmlDiagnostic>)Array.Empty<GmlDiagnostic>();
+        }
+
+        private static (int Line, int Column) GetLineColumn(string text, int offset)
+        {
+            offset = Math.Clamp(offset, 0, text.Length);
+            int line = 1;
+            int lineStart = 0;
+            for (int i = 0; i < offset; i++)
+            {
+                if (text[i] == '\n')
+                {
+                    line++;
+                    lineStart = i + 1;
+                }
+            }
+            return (line, offset - lineStart + 1);
         }
 
         // GML keywords that may be followed by a parenthesized expression and
@@ -331,11 +376,31 @@ namespace UndertaleModTool.Editors
         /// them distinctly from real errors. Variadic functions (whose GmlSpec signature
         /// contains a <c>"..."</c> parameter) are skipped, as are member calls (<c>a.b(...)</c>).
         /// </summary>
-        public static IReadOnlyList<GmlDiagnostic> CheckArgumentCountDiagnostics(string code)
+        public static IReadOnlyList<GmlDiagnostic> CheckArgumentCountDiagnostics(string code, bool enableQmSugar = false)
         {
             if (string.IsNullOrEmpty(code))
                 return Array.Empty<GmlDiagnostic>();
 
+            QmSugarTransformResult sugar = enableQmSugar
+                ? QmSugarProcessor.Transform(code)
+                : new QmSugarTransformResult(code, code, Array.Empty<QmSourceEdit>());
+            IReadOnlyList<GmlDiagnostic> diagnostics = CheckArgumentCountDiagnosticsCore(sugar.Text);
+            if (!sugar.Changed || diagnostics.Count == 0)
+                return diagnostics;
+
+            List<GmlDiagnostic> mapped = new(diagnostics.Count);
+            foreach (GmlDiagnostic d in diagnostics)
+            {
+                int pos = sugar.MapOffset(d.TextPosition);
+                int length = sugar.MapLength(d.TextPosition, d.Length);
+                (int line, int column) = GetLineColumn(code, pos);
+                mapped.Add(new GmlDiagnostic(line, column, pos, length, d.Message, d.IsError));
+            }
+            return mapped;
+        }
+
+        private static IReadOnlyList<GmlDiagnostic> CheckArgumentCountDiagnosticsCore(string code)
+        {
             GmlSpecLoader.EnsureLoaded();
 
             List<GmlDiagnostic> diagnostics = null;
@@ -452,8 +517,12 @@ namespace UndertaleModTool.Editors
             if (func is null)
                 return;
 
-            // Variadic functions are marked with a "..." parameter in GmlSpec; skip them
-            if (func.Parameters.Any(p => p.Name == "..." || p.Name.StartsWith("...", StringComparison.Ordinal)))
+            // Variadic parameters are marked with a "..." name or type in GmlSpec; they allow
+            // arbitrary extra arguments while the fixed required parameters are still checked.
+            bool variadic = func.Parameters.Any(p =>
+                (p.Name ?? "").StartsWith("...", StringComparison.Ordinal) ||
+                (p.Type ?? "").Contains("...", StringComparison.Ordinal));
+            if (variadic && func.Parameters.Any(p => (p.Name ?? "") == "..."))
                 return;
 
             // Count top-level arguments inside the parentheses
@@ -493,11 +562,16 @@ namespace UndertaleModTool.Editors
             }
             if (hasContent) argCount++;
 
-            int totalParams = func.Parameters.Count;
-            int requiredParams = func.Parameters.Count(p => !p.Optional);
+            int totalParams = func.Parameters.Count(p =>
+                !(p.Type ?? "").Contains("...", StringComparison.Ordinal) &&
+                !(p.Name ?? "").StartsWith("...", StringComparison.Ordinal));
+            int requiredParams = func.Parameters.Count(p =>
+                !p.Optional &&
+                !(p.Type ?? "").Contains("...", StringComparison.Ordinal) &&
+                !(p.Name ?? "").StartsWith("...", StringComparison.Ordinal));
 
             bool tooFew = argCount < requiredParams;
-            bool tooMany = argCount > totalParams;
+            bool tooMany = !variadic && argCount > totalParams;
             if (!tooFew && !tooMany)
                 return;
 
@@ -659,7 +733,7 @@ namespace UndertaleModTool.Editors
         /// <summary>
         /// Builds the list of completion items relevant at the given offset.
         /// </summary>
-        public static IReadOnlyList<GmlCompletionItem> GetCompletionItems(UndertaleData data, string code, int offset, IList<string> locals)
+        public static IReadOnlyList<GmlCompletionItem> GetCompletionItems(UndertaleData data, string code, int offset, IList<string> locals, bool enableQmSugar = true)
         {
             List<GmlCompletionItem> items = new(256);
 
@@ -669,6 +743,29 @@ namespace UndertaleModTool.Editors
                 wordStart--;
             string typed = code.Substring(wordStart, offset - wordStart);
             bool afterDot = wordStart > 0 && code[wordStart - 1] == '.';
+
+            // qm.vec_push / ql.obj_new namespace sugar completion.
+            if (enableQmSugar && afterDot)
+            {
+                int prevEnd = wordStart - 1;
+                int prevStart = prevEnd;
+                while (prevStart > 0 && IsWordChar(code[prevStart - 1])) prevStart--;
+                string ns = code.Substring(prevStart, prevEnd - prevStart);
+                if (ns == "qm" || ns == "ql")
+                {
+                    string prefix = ns == "qm" ? "qm_" : "ql_";
+                    List<GmlCompletionItem> nsItems = new();
+                    foreach (QmFunctionInfo info in QmSupportCatalog.All)
+                    {
+                        if (!info.Name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                        string suffix = info.Name.Substring(prefix.Length);
+                        if (typed.Length > 0 && !suffix.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) continue;
+                        nsItems.Add(new GmlCompletionItem(suffix, "function", info.ReturnType));
+                    }
+                    nsItems.Sort((a, b) => string.CompareOrdinal(a.Text, b.Text));
+                    return nsItems;
+                }
+            }
 
             // Start from the cached game-wide symbol list
             if (data is not null)

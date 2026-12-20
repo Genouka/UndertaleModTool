@@ -174,6 +174,12 @@ public partial class SettingsFile : INotifyPropertyChanged
     public bool CodeEditorShowWhitespace { get; set; } = false;
     public bool CodeEditorShowHoverInfo { get; set; } = true;
     public bool CodeEditorAutoDiagnostics { get; set; } = true;
+
+    /// <summary>
+    /// Enables dedicated qmdata/qmlua syntax sugar (@.path literals, qm./ql. calls) in the GML
+    /// editor/compiler. Disable to treat all source as ordinary GML.
+    /// </summary>
+    public bool EnableQmSugar { get; set; } = true;
     public bool ChangeTrackingEnabled { get; set; } = true;
 
     /// <summary>

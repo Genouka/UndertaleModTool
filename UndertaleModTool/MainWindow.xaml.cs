@@ -90,6 +90,7 @@ namespace UndertaleModTool
         public static readonly RoutedUICommand DebugButterscotchCommand = new RoutedUICommand("Debug with Butterscotch", "DebugButterscotch", typeof(MainWindow), new InputGestureCollection { new KeyGesture(Key.F6, ModifierKeys.Shift) });
         public static readonly RoutedUICommand CompareDataFilesCommand = new(LocalizationSource.GetString("Menu_Tools_CompareDataFiles"), "CompareDataFiles", typeof(MainWindow));
         public static readonly RoutedUICommand ApplyDataFilePatchCommand = new(LocalizationSource.GetString("Menu_Tools_ApplyDataFilePatch"), "ApplyDataFilePatch", typeof(MainWindow));
+        public static readonly RoutedUICommand InstallQmSupportCommand = new(LocalizationSource.GetString("Menu_Tools_InstallQmSupport"), "InstallQmSupport", typeof(MainWindow));
 
         public ObservableCollection<Tab> Tabs { get; set; } = new();
         public Tab CurrentTab
@@ -1598,6 +1599,9 @@ namespace UndertaleModTool
                             CloseChildFiles();
                         }
 
+                        string qmdError = null;
+                        UndertaleModLib.Qmd.QmdSidecar.TryLoad(data, filename, out qmdError);
+
                         Data = data;
 
                         UndertaleCachedImageLoader.Reset();
@@ -1609,6 +1613,8 @@ namespace UndertaleModTool
                         FilePath = filename;
                         AddRecentFile(filename);
                         ChangeTracker.Initialize(Data);
+                        if (qmdError is not null)
+                            this.ShowWarning("Failed to load QMD sidecar: " + qmdError, LocalizationSource.GetString("Msg_LoadingWarning"));
                         OnPropertyChanged("Data");
                         OnPropertyChanged("FilePath");
                         OnPropertyChanged("IsGMS2");
@@ -1667,7 +1673,7 @@ namespace UndertaleModTool
                         if (Project is not null)
                         {
                             FileMessageEvent?.Invoke(LocalizationSource.GetString("Msg_RecompilingGML"));
-                            Project.RecompileAllCodeSources();
+                            Project.RecompileAllCodeSources(Settings.Instance?.EnableQmSugar ?? true);
                             FileMessageEvent?.Invoke(LocalizationSource.GetString("Msg_SavingDataFile"));
                         }
                     }
@@ -1811,6 +1817,18 @@ namespace UndertaleModTool
                         // If we're overwriting a previously existing data file, we're going to overwrite it now.
                         // Then, we're renaming it back to the proper (non-temp) file name.
                         File.Move(filename + "temp", filename, true);
+
+                        try
+                        {
+                            UndertaleModLib.Qmd.QmdSidecar.Save(Data, filename, Settings.Instance?.EnableQmSugar ?? true);
+                        }
+                        catch (Exception qmdExc)
+                        {
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                this.ShowError("Failed to save QMD sidecar.\n\n" + qmdExc.Message, LocalizationSource.GetString("Msg_SaveError"));
+                            });
+                        }
                     }
                     else
                     {
@@ -5375,6 +5393,55 @@ namespace UndertaleModTool
                 Owner = this
             };
             compareWindow.Show();
+        }
+
+        private async void Command_InstallQmSupport(object sender, ExecutedRoutedEventArgs e)
+        {
+            if (Data is null)
+            {
+                this.ShowError(LocalizationSource.GetString("Msg_QmInstallNoData"));
+                return;
+            }
+
+            int wrapperCount = UndertaleModLib.QmSupport.QmSupportInstaller.GetGmlResources().Count;
+            MessageBoxResult answer = MessageBox.Show(this,
+                string.Format(LocalizationSource.GetString("Msg_QmInstallConfirm"), wrapperCount),
+                LocalizationSource.GetString("Menu_Tools_InstallQmSupport"),
+                MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes)
+                return;
+
+            try
+            {
+                string targetDirectory = string.IsNullOrEmpty(FilePath) ? null : Path.GetDirectoryName(FilePath);
+                bool is64Bit = UndertaleModLib.QmSupport.QmSupportInstaller.DetectExecutableIs64Bit(
+                    targetDirectory, Data.GeneralInfo?.FileName?.Content) ?? true;
+                UndertaleModLib.QmSupport.QmInstallOptions options = new()
+                {
+                    IncludeQmData = true,
+                    IncludeQmLua = true,
+                    DeployWindowsDlls = !string.IsNullOrWhiteSpace(targetDirectory),
+                    TargetDirectory = targetDirectory,
+                    Is64Bit = is64Bit,
+                };
+
+                UndertaleModLib.QmSupport.QmInstallResult result = await Task.Run(() =>
+                    UndertaleModLib.QmSupport.QmSupportInstaller.Install(
+                        Data, options, action => Dispatcher.Invoke(action)));
+
+                Data.ToolInfo.Qmd.RefreshQmInfo(Data, Settings.Instance?.EnableQmSugar ?? true);
+                string details = result.Summary;
+                if (result.Messages.Count > 0)
+                    details += "\n" + string.Join("\n", result.Messages);
+                MessageBox.Show(this,
+                    string.Format(LocalizationSource.GetString("Msg_QmInstallDone"), details),
+                    LocalizationSource.GetString("Menu_Tools_InstallQmSupport"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                this.ShowError(string.Format(LocalizationSource.GetString("Msg_QmInstallFailed"), ex.Message));
+            }
         }
 
         private async void Command_ApplyDataFilePatch(object sender, ExecutedRoutedEventArgs e)

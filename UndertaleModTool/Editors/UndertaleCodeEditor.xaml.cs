@@ -607,6 +607,16 @@ namespace UndertaleModTool
                         snippetsMenu.Items.Add(item);
                     }
                 }
+                foreach (UndertaleModLib.QmSupport.QmSnippetInfo qmSnippet in UndertaleModLib.QmSupport.QmSupportCatalog.Snippets)
+                {
+                    UndertaleModLib.QmSupport.QmSnippetInfo capturedQm = qmSnippet;
+                    MenuItemDark item = new()
+                    {
+                        Header = capturedQm.Name.Replace("_", "__"),
+                    };
+                    item.Click += (_, _) => InsertSnippet(new CodeSnippet { Name = capturedQm.Name, Body = capturedQm.Body });
+                    snippetsMenu.Items.Add(item);
+                }
                 if (snippetsMenu.Items.Count > 0)
                     snippetsMenu.Items.Add(new Separator());
                 snippetsMenu.Items.Add(CreateContextAction("Editor_Snippets_Manage", (_, _) => OpenSnippetsManager()));
@@ -702,6 +712,26 @@ namespace UndertaleModTool
         internal void SetPendingTokenItems(IEnumerable<object> tokenItems)
         {
             _pendingTokenItems = tokenItems;
+        }
+
+        /// <summary>
+        /// Records a literal context-menu adjustment made in the decompiled editor so it survives
+        /// compile/decompile cycles through the QMD sidecar.
+        /// </summary>
+        internal void RecordLiteralAdjustment(TextDocument document, int offset, string oldText, string newText, string originalText)
+        {
+            UndertaleData data = mainWindow?.Data;
+            UndertaleCode code = (DataContext as UndertaleCode) ?? CurrentDecompiled;
+            if (data is null || document is null || code is null || code.ParentEntry is not null)
+                return;
+            if (offset < 0 || offset > document.TextLength)
+                return;
+
+            DocumentLine line = document.GetLineByOffset(offset);
+            string lineText = document.GetText(line.Offset, line.Length);
+            int column = offset - line.Offset;
+            data.ToolInfo.Qmd.RecordLiteralAdjustment(code.Name?.Content ?? "", line.LineNumber, column,
+                lineText, oldText, originalText, newText);
         }
 
         /// <summary>
@@ -1202,6 +1232,7 @@ namespace UndertaleModTool
 
         private async Task<bool> CompileCodeEntryAsync(UndertaleCode codeEntry, string source)
         {
+            string originalSource = source;
             CompileResult compileResult = new();
             string rootException = null;
             var dispatcher = Dispatcher;
@@ -1214,6 +1245,8 @@ namespace UndertaleModTool
                     {
                         MainThreadAction = (f) => { dispatcher.Invoke(() => f()); }
                     };
+                    if (Settings.Instance?.EnableQmSugar ?? true)
+                        source = UndertaleModLib.QmSupport.QmSugarProcessor.Transform(source).Text;
                     group.QueueCodeReplace(codeEntry, source);
                     compileResult = group.Compile();
                 }
@@ -1232,6 +1265,12 @@ namespace UndertaleModTool
             {
                 mainWindow.ShowError(Truncate(compileResult.PrintAllErrors(false), 512), LocalizationSource.GetString("Dialog_CompilerError"));
                 return false;
+            }
+
+            if (mainWindow.Data is not null && codeEntry?.Name?.Content is string entryName)
+            {
+                string bytecodeHash = UndertaleModLib.Qmd.QmdBytecodeFingerprint.Compute(mainWindow.Data, codeEntry);
+                mainWindow.Data.ToolInfo.Qmd.RecordCompiledSource(entryName, bytecodeHash, originalSource);
             }
             return true;
         }
@@ -1737,11 +1776,20 @@ namespace UndertaleModTool
                     return AppendInferredArgumentHover(BuildNumberHoverContent(sectionText, data), sectionText, lineText, offset - lineStartOffset, data);
                 }
 
-                if (section.Color.Name == "Identifier" || section.Color.Name == "Function")
+                if (section.Color.Name == "Identifier" || section.Color.Name == "Function" || section.Color.Name == "QmFunction")
                 {
                     sectionStart = section.Offset;
                     sectionLength = section.Length;
-                    return AppendInferredFunctionTypesHover(BuildNameHoverContent(sectionText, data, section.Color.Name == "Function"), sectionText, data);
+                    bool isFunction = section.Color.Name != "Identifier";
+                    string hoverName = sectionText;
+                    if (section.Color.Name == "QmFunction")
+                    {
+                        if (sectionText.StartsWith("qm.", StringComparison.Ordinal))
+                            hoverName = "qm_" + sectionText.Substring(3);
+                        else if (sectionText.StartsWith("ql.", StringComparison.Ordinal))
+                            hoverName = "ql_" + sectionText.Substring(3);
+                    }
+                    return AppendInferredFunctionTypesHover(BuildNameHoverContent(hoverName, data, isFunction), sectionText, data);
                 }
             }
 
@@ -2702,7 +2750,7 @@ namespace UndertaleModTool
             List<GmlCompletionItem> items;
             try
             {
-                items = GmlLanguageService.GetCompletionItems(data, code, caret, locals).ToList();
+                items = GmlLanguageService.GetCompletionItems(data, code, caret, locals, Settings.Instance?.EnableQmSugar ?? true).ToList();
             }
             catch
             {
@@ -2831,13 +2879,14 @@ namespace UndertaleModTool
             IReadOnlyList<GmlDiagnostic> result;
             try
             {
-                result = await Task.Run(() => GmlLanguageService.ParseDiagnostics(data, docText, codeName), cts.Token);
+                bool enableQmSugar = Settings.Instance?.EnableQmSugar ?? true;
+                result = await Task.Run(() => GmlLanguageService.ParseDiagnostics(data, docText, codeName, enableQmSugar), cts.Token);
                 if (Settings.Instance?.CodeEditorCheckArgumentCount ?? true)
                 {
                     // Append warnings for calls whose argument count likely doesn't match the GmlSpec signature
                     try
                     {
-                        var argDiags = await Task.Run(() => GmlLanguageService.CheckArgumentCountDiagnostics(docText), cts.Token);
+                        var argDiags = await Task.Run(() => GmlLanguageService.CheckArgumentCountDiagnostics(docText, enableQmSugar), cts.Token);
                         if (argDiags.Count > 0)
                         {
                             var merged = new List<GmlDiagnostic>(result.Count + argDiags.Count);
@@ -3718,6 +3767,8 @@ namespace UndertaleModTool
                 }
 
                 var dataa = mainWindow.Data;
+                string decompiledCodeName = code.Name?.Content ?? "";
+                string decompiledBytecodeHash = UndertaleModLib.Qmd.QmdBytecodeFingerprint.Compute(dataa, code);
                 Task t = Task.Run(() =>
                 {
                     string decompiled = null;
@@ -3725,11 +3776,16 @@ namespace UndertaleModTool
                     try
                     {
                         // First, try to retrieve source from project (if available)
-                        if (mainWindow.Project is null || !mainWindow.Project.TryGetCodeSource(code, out decompiled))
+                        if (mainWindow.Project is not null && mainWindow.Project.TryGetCodeSource(code, out decompiled))
+                        {
+                            decompiled = dataa.ToolInfo.Qmd.MergeDecompiled(decompiledCodeName, decompiledBytecodeHash, decompiled ?? "");
+                        }
+                        else if (!dataa.ToolInfo.Qmd.TryGetExactText(decompiledCodeName, decompiledBytecodeHash, out decompiled))
                         {
                             // Source isn't available - perform decompile
                             GlobalDecompileContext context = new(dataa);
                             decompiled = new Underanalyzer.Decompiler.DecompileContext(context, code, dataa.ToolInfo.DecompilerSettings).DecompileToString();
+                            decompiled = dataa.ToolInfo.Qmd.MergeDecompiled(decompiledCodeName, decompiledBytecodeHash, decompiled);
                         }
                     }
                     catch (Exception ex)
@@ -3968,7 +4024,10 @@ namespace UndertaleModTool
                     {
                         MainThreadAction = (f) => { dispatcher.Invoke(() => f()); }
                     };
-                    group.QueueCodeReplace(code, sourceCode);
+                    string sourceToCompile = Settings.Instance?.EnableQmSugar ?? true
+                        ? UndertaleModLib.QmSupport.QmSugarProcessor.Transform(sourceCode).Text
+                        : sourceCode;
+                    group.QueueCodeReplace(code, sourceToCompile);
                     compileResult = group.Compile();
                 }
                 catch (Exception ex)
@@ -3998,6 +4057,12 @@ namespace UndertaleModTool
                     mainWindow.ChangeTracker.MarkModified(code);
                 else
                     mainWindow.ChangeTracker.UnmarkModified(code);
+            }
+
+            if (mainWindow.Data is not null && code.Name?.Content is string compiledCodeName)
+            {
+                string compiledBytecodeHash = UndertaleModLib.Qmd.QmdBytecodeFingerprint.Compute(mainWindow.Data, code);
+                mainWindow.Data.ToolInfo.Qmd.RecordCompiledSource(compiledCodeName, compiledBytecodeHash, sourceCode);
             }
 
             _decompiledModifiedRenderer.ClearModifiedLines();
@@ -4205,6 +4270,7 @@ namespace UndertaleModTool
                     {
                         codeEditorInst.DecompiledFocused = true;
                         UndertaleData data = mainWindow.Data;
+                        int documentOffset = line.ParentVisualLine.StartOffset + line.RelativeTextOffset;
 
                         List<UndertaleNamedResource> possibleObjects = GetResourceIdCandidates(data, id);
 
@@ -4233,7 +4299,8 @@ namespace UndertaleModTool
                                     mainWindow.ChangeSelection(obj);
                                 else
                                 {
-                                    doc.Replace(line.ParentVisualLine.StartOffset + line.RelativeTextOffset,
+                                    codeEditorInst.RecordLiteralAdjustment(doc, documentOffset, text, obj.Name.Content, text);
+                                    doc.Replace(documentOffset,
                                                 text.Length, obj.Name.Content, null);
                                     codeEditorInst.DecompiledChanged = true;
                                 }
@@ -4248,8 +4315,10 @@ namespace UndertaleModTool
                             {
                                 if (!((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift))
                                 {
-                                    doc.Replace(line.ParentVisualLine.StartOffset + line.RelativeTextOffset,
-                                                text.Length, "0x" + id.ToString("X6"), null);
+                                    string color = "0x" + id.ToString("X6");
+                                    codeEditorInst.RecordLiteralAdjustment(doc, documentOffset, text, color, text);
+                                    doc.Replace(documentOffset,
+                                                text.Length, color, null);
                                     codeEditorInst.DecompiledChanged = true;
                                 }
                             };
@@ -4265,7 +4334,8 @@ namespace UndertaleModTool
                             {
                                 if (!((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift))
                                 {
-                                    doc.Replace(line.ParentVisualLine.StartOffset + line.RelativeTextOffset,
+                                    codeEditorInst.RecordLiteralAdjustment(doc, documentOffset, text, myKey, text);
+                                    doc.Replace(documentOffset,
                                                 text.Length, myKey, null);
                                     codeEditorInst.DecompiledChanged = true;
                                 }
@@ -4589,24 +4659,27 @@ namespace UndertaleModTool
                             List<UndertaleNamedResource> possibleResources = NumberGenerator.GetResourceIdCandidates(data, id);
                             if (possibleResources.Contains(val))
                             {
+                                int documentOffset = line.ParentVisualLine.StartOffset + line.RelativeTextOffset;
                                 menuItems.Add(new Separator());
 
-                                void AddReplaceItem(string header, string replacement)
+                                void AddReplaceItem(string header, string replacement, string original)
                                 {
                                     MenuItemDark item = new() { Header = header };
-                                    item.Click += (_, _) => doc.Replace(
-                                        line.ParentVisualLine.StartOffset + line.RelativeTextOffset,
-                                        text.Length, replacement, null);
+                                    item.Click += (_, _) =>
+                                    {
+                                        codeEditorInst?.RecordLiteralAdjustment(doc, documentOffset, text, replacement, original);
+                                        doc.Replace(documentOffset, text.Length, replacement, null);
+                                    };
                                     menuItems.Add(item);
                                 }
 
-                                AddReplaceItem(id + " " + LocalizationSource.GetString("Editor_Number"), id.ToString());
+                                AddReplaceItem(id + " " + LocalizationSource.GetString("Editor_Number"), id.ToString(), id.ToString());
                                 foreach (UndertaleNamedResource obj in possibleResources)
                                 {
                                     if (obj is null || ReferenceEquals(obj, val) || string.IsNullOrEmpty(obj.Name?.Content))
                                         continue;
 
-                                    AddReplaceItem(obj.ToString().Replace("_", "__"), obj.Name.Content);
+                                    AddReplaceItem(obj.ToString().Replace("_", "__"), obj.Name.Content, id.ToString());
                                 }
                             }
 

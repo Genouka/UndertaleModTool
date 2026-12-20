@@ -197,6 +197,7 @@ public partial class AppMenuBar : UserControl
         tools.Items.Add(new NativeMenuItemSeparator());
         Item(tools, "Menu_Tools_CompareDataFiles", command: new RelayCommand(vm.ToolsCompareDataFiles));
         Item(tools, "Menu_Tools_ApplyDataFilePatch", command: new RelayCommand(vm.ToolsApplyDataFilePatch));
+        Item(tools, "Menu_Tools_InstallQmSupport", command: new RelayCommand(vm.ToolsInstallQmSupport));
         // Single-window hosts have no external editors to hand files to, so the entry is omitted.
         if (!isMobile)
             Item(tools, "Menu_Tools_OpenInExternalEditor", command: new AsyncRelayCommand(vm.ToolsOpenInExternalEditor));

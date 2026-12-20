@@ -2,6 +2,7 @@
 using System.IO;
 using UndertaleModLib.Models;
 using UndertaleModLib.Project.SerializableAssets;
+using UndertaleModLib.Qmd;
 using UndertaleModLib.Util;
 
 namespace UndertaleModLib.Project;
@@ -226,6 +227,9 @@ partial class ProjectContext
                     throw new ProjectException($"Warning occurred when loading data file: {warning}");
                 }
             }, (_) => { });
+
+            // Sidecar annotations are optional; a missing or unreadable QMD must not block loading data.
+            QmdSidecar.TryLoad(Data, LoadDataPath, out _);
         }
         catch (ProjectException)
         {
@@ -244,8 +248,9 @@ partial class ProjectContext
     {
         try
         {
-            using FileStream fs = new(SaveDataPath, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
-            UndertaleIO.Write(fs, Data, (_) => { });
+            using (FileStream fs = new(SaveDataPath, FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
+                UndertaleIO.Write(fs, Data, (_) => { });
+            QmdSidecar.Save(Data, SaveDataPath, enableQmSugar: null);
         }
         catch (ProjectException)
         {

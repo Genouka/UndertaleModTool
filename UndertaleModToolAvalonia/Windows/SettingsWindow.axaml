@@ -207,6 +207,10 @@
                 <TextBlock Classes="Header" Text="{l:Loc GML_GML}"/>
                 <Separator />
 
+                <CheckBox Content="{l:Loc Settings_EnableQmSugar}"
+                            ToolTip.Tip="{l:Loc Settings_EnableQmSugar_ToolTip}"
+                            IsChecked="{Binding MainVM.Settings.EnableQmSugar, Mode=TwoWay}"/>
+
                 <CheckBox Content="{l:Loc GML_UseCSSHexColors}"
                             ToolTip.Tip="{l:Loc GML_UseCSSHexColors_Tooltip}"
                             IsChecked="{Binding MainVM.Settings.DecompileSettings.UseCSSColors}"/>
